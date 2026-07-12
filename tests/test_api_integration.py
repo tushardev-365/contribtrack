@@ -28,20 +28,40 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_signup_and_login() -> None:
-    email = f"test-{uuid.uuid4().hex[:10]}@example.com"
-    creds = {"email": email, "password": "a-strong-password-123"}
+@pytest.fixture
+def auth_headers() -> dict[str, str]:
+    creds = {
+        "email": f"test-{uuid.uuid4().hex[:10]}@example.com",
+        "password": "a-strong-password-123",
+    }
     with TestClient(app) as client:
         signup = client.post("/auth/signup", json=creds)
         assert signup.status_code == 201, signup.text
-        assert signup.json()["user_id"]
+        token = signup.json()["access_token"]
+        assert token, "local stack should return a session on signup"
+    return {"Authorization": f"Bearer {token}"}
 
+
+def test_login_returns_token() -> None:
+    creds = {
+        "email": f"test-{uuid.uuid4().hex[:10]}@example.com",
+        "password": "a-strong-password-123",
+    }
+    with TestClient(app) as client:
+        signup = client.post("/auth/signup", json=creds)
+        assert signup.status_code == 201, signup.text
         login = client.post("/auth/login", json=creds)
         assert login.status_code == 200, login.text
         assert login.json()["access_token"]
 
 
-def test_contribution_crud() -> None:
+def test_requires_auth() -> None:
+    with TestClient(app) as client:
+        response = client.get("/contributions")
+    assert response.status_code == 401
+
+
+def test_contribution_crud_and_attachment(auth_headers: dict[str, str]) -> None:
     number = int(uuid.uuid4().int % 1_000_000)
     payload = {
         "org": "example",
@@ -53,14 +73,54 @@ def test_contribution_crud() -> None:
         "opened_on": "2026-07-13",
     }
     with TestClient(app) as client:
-        created = client.post("/contributions", json=payload)
+        created = client.post("/contributions", json=payload, headers=auth_headers)
         assert created.status_code == 201, created.text
         cid = created.json()["id"]
 
-        listed = client.get("/contributions", params={"org": "example"})
+        listed = client.get(
+            "/contributions", params={"org": "example"}, headers=auth_headers
+        )
         assert listed.status_code == 200
         assert any(row["id"] == cid for row in listed.json())
 
-        patched = client.patch(f"/contributions/{cid}", params={"status": "closed"})
+        patched = client.patch(
+            f"/contributions/{cid}", params={"status": "closed"}, headers=auth_headers
+        )
         assert patched.status_code == 200
         assert patched.json()["status"] == "closed"
+
+        uploaded = client.post(
+            f"/contributions/{cid}/attachment",
+            files={"file": ("notes.txt", b"some attachment content", "text/plain")},
+            headers=auth_headers,
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        assert uploaded.json()["attachment_path"] == f"{cid}/notes.txt"
+
+
+def test_rls_isolates_users(auth_headers: dict[str, str]) -> None:
+    number = int(uuid.uuid4().int % 1_000_000)
+    payload = {
+        "org": "example",
+        "repo": "rls-test",
+        "kind": "issue",
+        "number": number,
+        "title": "visible only to its owner",
+        "url": f"https://example.com/{number}",
+    }
+    other_creds = {
+        "email": f"test-{uuid.uuid4().hex[:10]}@example.com",
+        "password": "a-strong-password-123",
+    }
+    with TestClient(app) as client:
+        created = client.post("/contributions", json=payload, headers=auth_headers)
+        assert created.status_code == 201, created.text
+        cid = created.json()["id"]
+
+        other = client.post("/auth/signup", json=other_creds)
+        other_headers = {"Authorization": f"Bearer {other.json()['access_token']}"}
+        listed = client.get(
+            "/contributions", params={"repo": "rls-test"}, headers=other_headers
+        )
+        listed_ids = [row["id"] for row in listed.json()]
+        assert cid not in listed_ids
