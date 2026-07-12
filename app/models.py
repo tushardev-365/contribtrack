@@ -17,7 +17,3 @@ class ContributionIn(BaseModel):
     status: ContributionStatus = "open"
     opened_on: date | None = None
     notes: str | None = None
-
-
-class Contribution(ContributionIn):
-    id: int
