@@ -15,3 +15,11 @@ create table if not exists contributions (
     created_at timestamptz not null default now(),
     unique (org, repo, kind, number)
 );
+
+grant select, insert, update, delete on contributions to anon, authenticated;
+
+alter table contributions enable row level security;
+
+-- Single-user tracker for now; tighten to per-user policies once auth lands.
+create policy "anon full access" on contributions
+    for all to anon using (true) with check (true);
