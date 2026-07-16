@@ -24,6 +24,23 @@ async def list_contributions(
     return [PublicContributions.model_validate(row) for row in result.data]
 
 
+@router.get("/{contribution_id}", response_model=PublicContributions)
+async def get_contribution(
+    contribution_id: int,
+    db: UserSupabase,
+) -> PublicContributions:
+    result = (
+        await db.table("contributions")
+        .select("*")
+        .eq("id", contribution_id)
+        .limit(1)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(status_code=404, detail="contribution not found")
+    return PublicContributions.model_validate(result.data[0])
+
+
 @router.post("", response_model=PublicContributions, status_code=201)
 async def create_contribution(
     payload: ContributionIn,

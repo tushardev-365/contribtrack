@@ -83,6 +83,13 @@ def test_contribution_crud_and_attachment(auth_headers: dict[str, str]) -> None:
         assert listed.status_code == 200
         assert any(row["id"] == cid for row in listed.json())
 
+        fetched = client.get(f"/contributions/{cid}", headers=auth_headers)
+        assert fetched.status_code == 200
+        assert fetched.json()["id"] == cid
+
+        missing = client.get("/contributions/999999999", headers=auth_headers)
+        assert missing.status_code == 404
+
         patched = client.patch(
             f"/contributions/{cid}", params={"status": "closed"}, headers=auth_headers
         )
